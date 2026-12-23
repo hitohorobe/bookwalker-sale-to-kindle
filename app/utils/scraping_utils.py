@@ -5,7 +5,7 @@ from logging import getLogger
 from typing import Optional
 
 import requests
-from bs4 import BeautifulSoup, Tag, element
+from bs4 import BeautifulSoup, Tag
 from requests import Response
 
 from app.schemas.bookwalker_schemas import (
@@ -96,9 +96,12 @@ class BookwalkerScraping:
             return None
 
     @classmethod
-    def get_page_length(cls, response: Response) -> int:
+    def get_page_length(cls, response: Optional[Response]) -> int:
         """
         キャンペーンのページが何ページあるか取得する
+        - ページ選択の<select>の各optionのdata-page
+        - ページネーションリンクのhref(?page=N)
+        の最大値を返す。ページネーションが無ければ1
         """
         is_valid_response = isinstance(response, Response)
         if not is_valid_response:
@@ -107,19 +110,97 @@ class BookwalkerScraping:
         if response.status_code != 200:
             return 0
         soup = BeautifulSoup(response.text, "html.parser")
-        pagination_buttons = soup.find_all(
-            "a", attrs={"data-ga-category": "ページネーション"}
-        )
-        if len(pagination_buttons) == 0:
+        page_numbers: list[int] = []
+        for option in soup.select("select.js-pager-pagination-select option"):
+            page = option.get("data-page") or option.get("value")
+            if isinstance(page, str) and page.isdigit():
+                page_numbers.append(int(page))
+        for link in soup.select("a.js-pager-pagination-page"):
+            href = link.get("href")
+            if not isinstance(href, str):
+                continue
+            match = re.search(r"[?&]page=([0-9]+)", href)
+            if match:
+                page_numbers.append(int(match.group(1)))
+        if len(page_numbers) == 0:
             return 1
-        page_numbers = [
-            int(button.text)
-            for button in pagination_buttons
-            if isinstance(button, Tag)
-            and button.text is not None
-            and button.text.isdigit()
-        ]
         return max(page_numbers)
+
+    @classmethod
+    def _get_data_texts(cls, card: Tag, action_label: str) -> list[str]:
+        """
+        カード内の著者・レーベル・出版社などのリンクテキストを取得する
+        """
+        return [
+            link.get_text(strip=True)
+            for link in card.select(
+                f'a.t-c-general-card__data-link[data-action-label="{action_label}"]'
+            )
+            if link.get_text(strip=True)
+        ]
+
+    @classmethod
+    def _parse_price(cls, card: Tag) -> Optional[int]:
+        """
+        カードから税込価格を取得する。無料の場合は0
+        """
+        price_tag = card.select_one(".t-c-card-action-parts-price__text")
+        if price_tag is None:
+            return None
+        if "--free" in (price_tag.get("class") or []):
+            return 0
+        # <small>円 (税込)</small> を除いた数値部分だけを取り出す
+        match = re.search(r"[0-9,]+", price_tag.get_text())
+        if match is None:
+            return None
+        return int(match.group(0).replace(",", ""))
+
+    @classmethod
+    def _parse_period(cls, card: Tag) -> Optional[datetime]:
+        """
+        カードからセール終了日時を取得する
+        <time datetime="YYYY-MM-DD HH:MM">
+        """
+        time_tag = card.select_one(".t-c-card-action-parts-date time")
+        if time_tag is None:
+            return None
+        value = time_tag.get("datetime")
+        if not isinstance(value, str):
+            return None
+        for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d"):
+            try:
+                return datetime.strptime(value.strip(), fmt)
+            except ValueError:
+                continue
+        return None
+
+    @classmethod
+    def _parse_item(cls, card: Tag) -> Optional[BookwalkerItemSchema]:
+        """
+        商品カード(article.t-c-general-card)から商品情報を取得する
+        """
+        title_link = card.select_one("a.t-o-heading-book-title__link")
+        if title_link is None:
+            return None
+        item_title = title_link.get_text(strip=True)
+        href = title_link.get("href")
+        item_url = href if isinstance(href, str) else ""
+
+        item_price = cls._parse_price(card)
+        if item_price is None:
+            logger.warning(f"Price not found: {item_title}")
+            return None
+
+        companies = cls._get_data_texts(card, "publisher")
+        labels = cls._get_data_texts(card, "label")
+        return BookwalkerItemSchema(
+            title=item_title,
+            url=item_url,
+            author=cls._get_data_texts(card, "author"),
+            company=companies[0] if companies else "",
+            label=labels[0] if labels else "",
+            price=item_price,
+        )
 
     @classmethod
     def get_campaign_items(cls, url: str) -> Optional[BookwalkerCampaignSchema]:
@@ -135,8 +216,9 @@ class BookwalkerScraping:
             return None
 
         page = cls.get_page_length(cls.get_page(url))
-        campaign_items = []
-        periods = []
+        campaign_title = ""
+        campaign_items: list[BookwalkerItemSchema] = []
+        periods: list[datetime] = []
 
         for i in range(1, page + 1):
             response = cls.get_page(f"{url}&page={i}")
@@ -144,99 +226,37 @@ class BookwalkerScraping:
                 return None
 
             soup = BeautifulSoup(response.text, "html.parser")
-            campaign_title_tag = soup.find("h1", class_="o-contents-section__title")
-            if campaign_title_tag is None:
-                return None
-            campaign_title = campaign_title_tag.text
-            campaign_item_cards = soup.find_all("li", class_="m-list-card")
-            for campaign_item_card in campaign_item_cards:
-                if not isinstance(campaign_item_card, Tag):
-                    continue
-                item_title_tag = campaign_item_card.find(
-                    "span", class_="o-card-ttl__text"
-                )
-                if item_title_tag is None:
-                    continue
-                item_title = item_title_tag.text.strip()
-                item_author_elements = campaign_item_card.find_all(
-                    "dd", class_="a-card-author"
-                )
-                item_authors = [
-                    author.text
-                    for author in item_author_elements
-                    if isinstance(author, Tag)
-                ]
-                item_company_element = campaign_item_card.find(
-                    "div", class_="a-card-publisher"
-                )
-                item_company = (
-                    item_company_element.find("a").text
-                    if isinstance(item_company_element, Tag)
-                    else ""
-                )
-                item_company = item_company.strip() if item_company else ""
-                item_url_element = campaign_item_card.find("h2", class_="o-card-ttl")
-                item_url = (
-                    item_url_element.find("a").get("href") if item_url_element else ""
-                )
+            if not campaign_title:
+                campaign_title_tag = soup.select_one(
+                    "h1.t-o-heading-single"
+                ) or soup.find("h1")
+                if campaign_title_tag is None:
+                    logger.error("Campaign title not found.")
+                    return None
+                campaign_title = campaign_title_tag.get_text(strip=True)
 
-                item_price = int(
-                    campaign_item_card.find(
-                        "span", class_="m-book-item__price-num"
-                    ).text.replace(",", "")
-                )
-                item_label_element = campaign_item_card.find(
-                    "div", class_="a-card-book-label"
-                )
-                item_label = (
-                    item_label_element.find("a").text
-                    if isinstance(item_label_element, Tag)
-                    else ""
-                )
-                item_label = item_label.strip() if item_label else ""
-                period_wrap = campaign_item_card.find("span", class_="a-card-period")
-                if period_wrap is not None:
-                    period_text = period_wrap.text
-                    # YYYY/M/Dの部分だけを正規表現で抜粋
-                    period_pattern = re.match(
-                        r".*([0-9]{4}/[0-9]{1,2}/[0-9]{1,2}).*", period_text
-                    )
-                    if period_pattern is not None:
-                        period = datetime.strptime(period_pattern.group(1), "%Y/%m/%d")
-                        periods.append(period)
+            for campaign_item_card in soup.select("article.t-c-general-card"):
+                period = cls._parse_period(campaign_item_card)
+                if period is not None:
+                    periods.append(period)
 
+                bookwalker_item = cls._parse_item(campaign_item_card)
+                if bookwalker_item is None:
+                    continue
                 # 商品名に含まれていたら無視するキーワードがあればスキップ
-                if any(keyword in item_title for keyword in IGNORE_KEYWORDS):
-                   continue
-                bookwalker_item = BookwalkerItemSchema(
-                    title=item_title,
-                    url=item_url,
-                    author=item_authors,
-                    company=item_company,
-                    label=item_label,
-                    price=item_price,
-                )
+                if any(keyword in bookwalker_item.title for keyword in IGNORE_KEYWORDS):
+                    continue
                 campaign_items.append(bookwalker_item)
 
         if len(campaign_items) == 0:
             print("No items found.")
             return None
 
-        if len(periods) > 0:
-            period = min(periods)
-
-            campaign = BookwalkerCampaignSchema(
-                title=campaign_title,
-                url=response.url,
-                items=campaign_items,
-                period=period,
-            )
-            print(campaign)
-            return campaign
-        else:
-            campaign = BookwalkerCampaignSchema(
-                title=campaign_title, url=response.url, items=campaign_items
-            )
-            print(campaign)
-
-            return campaign
+        campaign = BookwalkerCampaignSchema(
+            title=campaign_title,
+            url=url,
+            items=campaign_items,
+            period=min(periods) if periods else None,
+        )
+        print(campaign)
+        return campaign
