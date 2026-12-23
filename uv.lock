@@ -510,19 +510,18 @@ wheels = [
 
 [[package]]
 name = "python-amazon-paapi"
-version = "6.2.0"
+version = "7.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "certifi" },
     { name = "pydantic" },
     { name = "python-dateutil" },
     { name = "requests" },
-    { name = "six" },
     { name = "urllib3" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/1c/05/453ba8fc8692bb5d0450acaa4d3e804544619b561871c132cff9a72a38f8/python_amazon_paapi-6.2.0.tar.gz", hash = "sha256:a21f7f94d6ec586d9ac4e61f6a60778b495c9857f7ce3aae66ba4b54041cf880", size = 230694, upload-time = "2026-03-12T21:46:19.564Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/86/57/29166f5180f8be479443ad4e415de5e17102acf0d86eeae0d60134ded2ec/python_amazon_paapi-7.1.0.tar.gz", hash = "sha256:376dfc20449606bcb0818974961a3bd3c0cf67ae8941874473cd1605b454c9ee", size = 210214, upload-time = "2026-09-16T21:20:08.266Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f9/75/ebcd24bf68005f415a3848f885859e25b8d583b8c0eac9573acf09c18664/python_amazon_paapi-6.2.0-py3-none-any.whl", hash = "sha256:b27deb173431cad353323c826f147aecd6e0054d67a54fee19421584bdcf7435", size = 425038, upload-time = "2026-03-12T21:46:18.263Z" },
+    { url = "https://files.pythonhosted.org/packages/ab/8e/59292626dbaeafd63eb949fa2dbd80a79a9c3a5a4703c68ade7451148e8f/python_amazon_paapi-7.1.0-py3-none-any.whl", hash = "sha256:79ee088c774869ade476cff9255854b39c23c0705e1212b2794b86dcea2b3a34", size = 220100, upload-time = "2026-09-16T21:20:06.813Z" },
 ]
 
 [[package]]
