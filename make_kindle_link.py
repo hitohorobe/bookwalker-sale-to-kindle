@@ -4,7 +4,7 @@ import time
 
 from dotenv import load_dotenv
 
-from app.utils.bitly_utils import make_url_list, shorten_url
+from app.utils.bitly_utils import make_url_list, shorten_url, unique_asins
 from app.utils.creator_api_utils import AmazonApiUtils
 from app.utils.scraping_utils import BookwalkerScraping
 
@@ -59,6 +59,9 @@ def main():
     # asin 120件ごとに区切り、短縮URLを取得する
     # urlの形式は https://www.amazon.co.jp/s?i=digital-text&hidden-keywords=asin1|asin2|asin3...
     print(asins)
+    duplicate_count = len(asins) - len(unique_asins(asins))
+    if duplicate_count > 0:
+        print(f"重複するasinを{duplicate_count}件除外しました")
     url_list = make_url_list(asins)
     for url in url_list:
         print(shorten_url(url))
