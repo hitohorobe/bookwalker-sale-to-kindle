@@ -1,5 +1,6 @@
 import os
 import re
+import unicodedata
 from datetime import datetime
 from logging import getLogger
 from typing import Optional
@@ -19,6 +20,9 @@ TIMEOUT = 10
 
 # 商品名に含まれていたら無視するキーワード一覧
 IGNORE_KEYWORDS = ["分冊版"]
+
+# 期間限定無料版を表す【】(例:【期間限定　無料お試し版】)
+FREE_TRIAL_PATTERN = re.compile(r"【[^】]*無料[^】]*】")
 
 logger = getLogger(__name__)
 
@@ -203,6 +207,53 @@ class BookwalkerScraping:
         )
 
     @classmethod
+    def is_free_trial(cls, title: str) -> bool:
+        """
+        期間限定無料版かどうかを商品名から判定する
+        """
+        return FREE_TRIAL_PATTERN.search(title) is not None
+
+    @classmethod
+    def normalize_title(cls, title: str) -> str:
+        """
+        同じ作品かどうかを比較するために商品名を正規化する
+        - 期間限定無料版を表す【】を削除する(【新装完全版】などの版の違いは残す)
+        - 全角/半角を統一し、空白を詰める
+        """
+        title = FREE_TRIAL_PATTERN.sub("", title)
+        title = unicodedata.normalize("NFKC", title)
+        return re.sub(r"\s+", "", title)
+
+    @classmethod
+    def remove_duplicate_items(
+        cls, items: list[BookwalkerItemSchema]
+    ) -> list[BookwalkerItemSchema]:
+        """
+        同じ作品の重複を取り除く
+        - 期間限定無料版と通常版が両方ある場合は期間限定無料版を除く
+        - 同じ作品が複数ある場合は最初の1件だけ残す
+        """
+        paid_titles = {
+            cls.normalize_title(item.title)
+            for item in items
+            if not cls.is_free_trial(item.title)
+        }
+        seen: set[tuple[str, bool]] = set()
+        unique_items = []
+        for item in items:
+            key = cls.normalize_title(item.title)
+            is_free_trial = cls.is_free_trial(item.title)
+            if is_free_trial and key in paid_titles:
+                logger.info(f"Skip free trial (paid version exists): {item.title}")
+                continue
+            if (key, is_free_trial) in seen:
+                logger.info(f"Skip duplicate item: {item.title}")
+                continue
+            seen.add((key, is_free_trial))
+            unique_items.append(item)
+        return unique_items
+
+    @classmethod
     def get_campaign_items(cls, url: str) -> Optional[BookwalkerCampaignSchema]:
         """
         キャンペーンページの商品情報を取得して一覧で返す
@@ -248,6 +299,7 @@ class BookwalkerScraping:
                     continue
                 campaign_items.append(bookwalker_item)
 
+        campaign_items = cls.remove_duplicate_items(campaign_items)
         if len(campaign_items) == 0:
             print("No items found.")
             return None
