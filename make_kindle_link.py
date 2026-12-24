@@ -40,18 +40,26 @@ def main():
     campaign = BookwalkerScraping.get_campaign_items(url)
     items = campaign.items
     for item in items:
-        # 商品情報を出力する
-        # item.title のうち【】で囲まれた部分を削除する
-        # 商品情報をAmazonで検索する。検索は商品名+レーベル+出版社名で行う
-        title = re.sub(r"【.*?】", "", item.title)
-        keywords = f"{title} {item.company}"
+        # 商品情報をAmazonで検索する。検索は商品名+出版社名+レーベルで行う
+        # 検索キーワードからは【】で囲まれた部分を削除する
+        # 検索結果からは、Bookwalkerの商品名(【新装完全版】などを含む)に最も近いものを選ぶ
+        search_title = re.sub(r"【.*?】", "", item.title).strip()
         try:
-            if item.label:
-                keywords += f" {item.label}"
-            response = amazon.search_items(keywords=keywords)
-            # asinをリストに追加する
-            asins.append(response["items"][0].asin)
-            print(item.title + " を取得... asin:" + response["items"][0].asin)
+            amazon_item = amazon.find_kindle_item(
+                bookwalker_title=item.title,
+                search_title=search_title,
+                company=item.company,
+                label=item.label or "",
+            )
+            if amazon_item is None:
+                print(f"{item.title} はKindle版が見つかりませんでした")
+            else:
+                # asinをリストに追加する
+                asins.append(amazon_item.asin)
+                print(
+                    f"{item.title} を取得... asin:{amazon_item.asin} "
+                    f"{amazon_item.item_info.title.display_value}"
+                )
         except Exception as e:
             print(f"Error: {e}")
         # 1秒待機する
