@@ -2,6 +2,7 @@ from unittest.mock import patch
 
 from requests.models import Response
 
+from app.schemas.bookwalker_schemas import BookwalkerItemSchema
 from app.utils.scraping_utils import BookwalkerScraping
 
 CAMPAIGN_URL = "https://bookwalker.jp/campaign/53409/"
@@ -60,8 +61,8 @@ def test_get_campaign_items(campaign_53409_requests_get):
         == "『劇場版 魔法少女まどか☆マギカ 〈ワルプルギスの廻天〉』新刊配信記念キャンペーン"
     )
     assert campaign.period is not None
-    # 3ページ分(60 + 60 + 18)
-    assert len(campaign.items) == 138
+    # 3ページ分(60 + 60 + 18 = 138件)から、通常版がある期間限定無料版30件を除いた件数
+    assert len(campaign.items) == 108
 
     item = campaign.items[0]
     assert item.url.startswith("https://bookwalker.jp/de")
@@ -70,5 +71,43 @@ def test_get_campaign_items(campaign_53409_requests_get):
     assert item.label == "まんがタイムKRコミックス"
     assert item.price == 935
 
-    # 無料お試し版は価格0で取得される
-    assert any(i.price == 0 for i in campaign.items)
+    # 通常版がある期間限定無料版は除かれている
+    assert not any(BookwalkerScraping.is_free_trial(i.title) for i in campaign.items)
+
+
+def _item(title: str, price: int = 500) -> BookwalkerItemSchema:
+    return BookwalkerItemSchema(
+        title=title, url="", author=[], company="", label="", price=price
+    )
+
+
+def test_is_free_trial():
+    assert BookwalkerScraping.is_free_trial(
+        "【期間限定　無料お試し版】マギア☆レポート　１巻"
+    )
+    assert BookwalkerScraping.is_free_trial("【無料お試し】マギア☆レポート　１巻")
+    assert not BookwalkerScraping.is_free_trial(
+        "魔法少女まどか☆マギカ【新装完全版】　１巻"
+    )
+    assert not BookwalkerScraping.is_free_trial("マギア☆レポート　１巻")
+
+
+def test_remove_duplicate_items():
+    items = [
+        _item("【期間限定　無料お試し版】マギア☆レポート　１巻", price=0),
+        _item("マギア☆レポート　１巻"),
+        # 全角/半角や空白の違いは同じ作品として扱う
+        _item("マギア☆レポート 1巻"),
+        # 通常版が無い期間限定無料版は残す
+        _item("【期間限定　無料お試し版】かなめけ　１巻", price=0),
+        # 【新装完全版】などの版違いは別作品として残す
+        _item("【期間限定　無料お試し版】魔法少女まどか☆マギカ　1巻", price=0),
+        _item("魔法少女まどか☆マギカ【新装完全版】　１巻", price=990),
+    ]
+    titles = [i.title for i in BookwalkerScraping.remove_duplicate_items(items)]
+    assert titles == [
+        "マギア☆レポート　１巻",
+        "【期間限定　無料お試し版】かなめけ　１巻",
+        "【期間限定　無料お試し版】魔法少女まどか☆マギカ　1巻",
+        "魔法少女まどか☆マギカ【新装完全版】　１巻",
+    ]
